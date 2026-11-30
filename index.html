@@ -110,7 +110,8 @@
 
         <!-- PIN -->
         <div id="viewPin">
-          <div style="font-weight:900">Enter PIN</div>
+          <div style="font-weight:900">Badge code, then PIN</div>
+          <input id="badgeIn" placeholder="Badge code, e.g. FD-01" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="20" style="margin:8px 0 4px;text-align:center;font-weight:900;letter-spacing:1px"/>
           <div class="pinDots" id="pinDots">____</div>
           <div class="g3" id="pinPad">
             <button class="btn" data-d="1">1</button><button class="btn" data-d="2">2</button><button class="btn" data-d="3">3</button>
@@ -299,18 +300,23 @@ $("pinSubmit").onclick=async()=>{
     $("pinMsg").textContent="Too many attempts — contact your supervisor";
     pinBuf=""; renderPin(); return;
   }
+  // TR-3: the badge says whose PIN this is, so wrong PINs count against that
+  // badge on the server and lock it after 5.
+  const badge=$("badgeIn").value.trim();
+  if(!badge){$("pinMsg").textContent="Enter your badge code first";$("badgeIn").focus();return;}
   if(!/^\d{4}$/.test(pinBuf)){$("pinMsg").textContent="PIN must be 4 digits";return;}
+  const cacheKey=badge.toUpperCase()+":"+pinBuf;
   $("pinMsg").textContent="Checking…";
 
   if (!isOnline) {
-    const cached = await offlinePinLogin(pinBuf);
+    const cached = await offlinePinLogin(cacheKey);
     if (cached) {
       pinAttempts=0;
       localStorage.setItem("tt", cached.token);
       localStorage.setItem("tu", JSON.stringify(cached.user));
       pinBuf="";renderPin();
       $("pinMsg").textContent="";
-      toast("Logged in offline — moves will sync when connected");
+      $("badgeIn").value="";toast("Logged in offline — moves will sync when connected");
       enterHub(cached.user);
     } else {
       pinAttempts++;
@@ -322,30 +328,32 @@ $("pinSubmit").onclick=async()=>{
   }
 
   try{
-    const r=await fetch(`${API}/auth/pin-login`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pinBuf})});
+    const r=await fetch(`${API}/auth/pin-login`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({badge_id:badge,pin:pinBuf})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok||d.ok===false) throw d;
     pinAttempts=0;
     localStorage.setItem("tt",d.token);
     localStorage.setItem("tu",JSON.stringify(d.user));
-    await cachePinLogin(pinBuf, d.user, d.token);
-    pinBuf="";renderPin();$("pinMsg").textContent="";
+    await cachePinLogin(cacheKey, d.user, d.token);
+    pinBuf="";renderPin();$("pinMsg").textContent="";$("badgeIn").value="";
     enterHub(d.user);
   }catch(e){
     if (e.message === "Failed to fetch" || e instanceof TypeError) {
       isOnline = false;
-      const cached = await offlinePinLogin(pinBuf);
+      const cached = await offlinePinLogin(cacheKey);
       if (cached) {
         pinAttempts=0;
         localStorage.setItem("tt", cached.token);
         localStorage.setItem("tu", JSON.stringify(cached.user));
         pinBuf="";renderPin();
         $("pinMsg").textContent="";
-        toast("Logged in offline — moves will sync when connected");
+        $("badgeIn").value="";toast("Logged in offline — moves will sync when connected");
         enterHub(cached.user);
         return;
       }
     }
+    // Online, the server decides and counts per badge: show what it said.
+    if (e && e.error) { $("pinMsg").textContent=e.error; pinBuf="";renderPin(); return; }
     pinAttempts++;
     const left=PIN_MAX_ATTEMPTS-pinAttempts;
     $("pinMsg").textContent=left>0?`Invalid PIN — ${left} attempt${left===1?"":"s"} left`:"Too many attempts — contact your supervisor";

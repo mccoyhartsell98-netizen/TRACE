@@ -215,7 +215,8 @@
 <div id="pinScreen" class="pin-screen">
   <img src="assets/trace-logo.png" alt="TRACE" class="pin-logo">
   <h1 id="pinMachine">Operator</h1>
-  <div class="sub">Enter the floor PIN</div>
+  <div class="sub">Enter your badge code, then your PIN</div>
+  <input type="text" maxlength="20" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" class="pin-input" id="badgeInput" placeholder="Badge code" style="margin-bottom:10px">
   <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" class="pin-input" id="pinInput" placeholder="Enter code">
   <button class="pin-go" id="pinGo" onclick="goPin()">Enter</button>
   <div class="pin-error" id="pinError"></div>
@@ -351,6 +352,9 @@ $("pinInput").addEventListener("input", function(){
   $("pinError").textContent = "";
   if (this.value.length === 4) { pin = this.value; submitPin(); }
 });
+$("badgeInput").addEventListener("keydown", function(e){
+  if (e.key === "Enter") { e.preventDefault(); $("pinInput").focus(); }
+});
 $("pinInput").addEventListener("keydown", function(e){
   if (e.key === "Enter" && this.value.length === 4) { pin = this.value; submitPin(); }
 });
@@ -361,17 +365,25 @@ function goPin(){
 }
 
 async function submitPin(){
+  // TR-3: the badge says whose PIN this is, so wrong PINs lock that badge after 5.
+  const badge = $("badgeInput").value.trim();
+  if (!badge) {
+    pin = ""; $("pinInput").value = "";
+    $("pinError").textContent = "Enter your badge code first";
+    $("badgeInput").focus();
+    return;
+  }
   try {
     const res = await fetch(API_BASE + "/auth/pin-login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin })
+      body: JSON.stringify({ badge_id: badge, pin })
     });
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || "Invalid PIN");
     localStorage.setItem(TOKEN_KEY, data.token);
     localStorage.setItem(NAME_KEY, data.user.name);
-    pin = ""; $("pinInput").value = "";
+    pin = ""; $("pinInput").value = ""; $("badgeInput").value = "";
     showMain();
   } catch (e) {
     pin = ""; $("pinInput").value = "";
