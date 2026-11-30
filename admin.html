@@ -2467,7 +2467,7 @@ body.viewer-mode button:not(#logoutBtn):not(.tabBtn):not(.laneBtn) {
         <label class="loginLabel">Email</label>
         <input id="regEmail" class="loginInput" type="email" placeholder="you@company.com" autocomplete="email"/>
         <label class="loginLabel">Password</label>
-        <input id="regPass" class="loginInput" type="password" placeholder="Min 6 characters" autocomplete="new-password"/>
+        <input id="regPass" class="loginInput" type="password" placeholder="At least 10 characters" autocomplete="new-password"/>
         <label class="loginLabel">Confirm Password</label>
         <input id="regPass2" class="loginInput" type="password" placeholder="••••••••" autocomplete="new-password"/>
         <button id="registerBtn" class="loginBtn" type="button">Send Verification Code</button>
@@ -2497,7 +2497,7 @@ body.viewer-mode button:not(#logoutBtn):not(.tabBtn):not(.laneBtn) {
         <div class="loginSub" style="margin-bottom:16px;">Reset Password</div>
         <label class="loginLabel">Email</label>
         <input id="forgotEmail" class="loginInput" type="email" placeholder="you@company.com" autocomplete="email"/>
-        <button id="forgotBtn" class="loginBtn" type="button">Send Reset Code</button>
+        <button id="forgotBtn" class="loginBtn" type="button">Email Me a Reset Link</button>
         <div id="forgotMsg" class="loginMsg"></div>
         <div style="text-align:center;margin-top:14px;">
           <button type="button" id="backToLoginFromForgot" style="background:none;border:none;color:rgba(58,122,254,.9);font-weight:700;font-size:13px;cursor:pointer;padding:2px 6px;">← Back to login</button>
@@ -2506,12 +2506,11 @@ body.viewer-mode button:not(#logoutBtn):not(.tabBtn):not(.laneBtn) {
 
       <!-- RESET PASSWORD VIEW -->
       <div id="authReset" style="display:none;">
-        <div class="loginSub" style="margin-bottom:8px;">Enter Reset Code</div>
+        <div class="loginSub" style="margin-bottom:8px;">Choose a New Password</div>
         <div id="resetInfo" style="font-size:13px;color:rgba(255,255,255,.55);text-align:center;margin-bottom:16px;"></div>
-        <label class="loginLabel">6-Digit Code</label>
-        <input id="resetCode" class="loginInput" type="text" maxlength="6" placeholder="000000" style="text-align:center;font-size:28px;letter-spacing:8px;font-weight:900;" autocomplete="one-time-code"/>
+        <input id="resetCode" type="hidden"/>
         <label class="loginLabel">New Password</label>
-        <input id="resetNewPass" class="loginInput" type="password" placeholder="Min 6 characters" autocomplete="new-password"/>
+        <input id="resetNewPass" class="loginInput" type="password" placeholder="At least 10 characters" autocomplete="new-password"/>
         <button id="resetBtn" class="loginBtn" type="button">Reset Password</button>
         <div id="resetMsg" class="loginMsg"></div>
         <div style="text-align:center;margin-top:14px;">
@@ -3504,7 +3503,7 @@ function wireLoginUI() {
     regMsg.textContent = "";
 
     if (!email || !email.includes("@")) { regMsg.textContent = "Enter a valid email."; return; }
-    if (pass.length < 6) { regMsg.textContent = "Password must be at least 6 characters."; return; }
+    if (pass.length < 10) { regMsg.textContent = "Password must be at least 10 characters."; return; }
     if (pass !== pass2) { regMsg.textContent = "Passwords don't match."; return; }
 
     registerBtn.disabled = true;
@@ -3607,7 +3606,7 @@ function wireLoginUI() {
     if (!email || !email.includes("@")) { forgotMsg.textContent = "Enter a valid email."; return; }
 
     forgotBtn.disabled = true;
-    forgotBtn.textContent = "Sending code...";
+    forgotBtn.textContent = "Sending link...";
     try {
       const res = await fetch(API_BASE + "/auth/forgot", {
         method: "POST",
@@ -3616,20 +3615,16 @@ function wireLoginUI() {
       });
       const data = await res.json().catch(() => ({}));
 
-      // Show reset view regardless (don't reveal if email exists)
-      document.getElementById("authForgot").style.display = "none";
-      document.getElementById("authReset").style.display = "block";
-      document.getElementById("resetInfo").textContent = `If ${email} has an account, a code was sent`;
-      document.getElementById("resetCode").value = "";
-      document.getElementById("resetNewPass").value = "";
-      document.getElementById("resetMsg").textContent = "";
-      document.getElementById("resetCode").dataset.email = email;
-      setTimeout(() => document.getElementById("resetCode").focus(), 50);
+      // TR-1: the email carries a link with a long one-time token. Same answer
+      // whether or not the address has an account.
+      if (res.status === 429) { forgotMsg.textContent = data.error || "Too many requests. Try again shortly."; return; }
+      forgotMsg.style.color = "#8aff8a";
+      forgotMsg.textContent = `If ${email} has an account, a reset link is on its way. It works for 30 minutes.`;
     } catch (e) {
-      forgotMsg.textContent = e.message || "Failed to send code";
+      forgotMsg.textContent = e.message || "Failed to send the link";
     } finally {
       forgotBtn.disabled = false;
-      forgotBtn.textContent = "Send Reset Code";
+      forgotBtn.textContent = "Email Me a Reset Link";
     }
   }
 
@@ -3641,13 +3636,12 @@ function wireLoginUI() {
   const resetMsg = document.getElementById("resetMsg");
 
   async function submitReset() {
-    const code = document.getElementById("resetCode").value.trim();
-    const email = document.getElementById("resetCode").dataset.email || "";
+    const token = document.getElementById("resetCode").value.trim();
     const newPass = document.getElementById("resetNewPass").value;
     resetMsg.textContent = "";
 
-    if (code.length !== 6) { resetMsg.textContent = "Enter the full 6-digit code."; return; }
-    if (newPass.length < 6) { resetMsg.textContent = "Password must be at least 6 characters."; return; }
+    if (!token) { resetMsg.textContent = "Open the reset link from your email."; return; }
+    if (newPass.length < 10) { resetMsg.textContent = "Password must be at least 10 characters."; return; }
 
     resetBtn.disabled = true;
     resetBtn.textContent = "Resetting...";
@@ -3655,15 +3649,16 @@ function wireLoginUI() {
       const res = await fetch(API_BASE + "/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code, password: newPass })
+        body: JSON.stringify({ token, password: newPass })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) throw new Error(data.error || "Reset failed");
 
       // Success — back to login
+      document.getElementById("resetCode").value = "";
       document.getElementById("authReset").style.display = "none";
       document.getElementById("authLogin").style.display = "block";
-      document.getElementById("loginEmail").value = email;
+      document.getElementById("loginEmail").value = data.email || "";
       document.getElementById("loginPass").value = "";
       loginMsg.style.color = "#8aff8a";
       loginMsg.textContent = "Password reset — log in with your new password!";
@@ -3678,6 +3673,22 @@ function wireLoginUI() {
   }
 
   resetBtn.addEventListener("click", submitReset);
+
+  // TR-1: the emailed link is admin.html#reset=<token>. The token is in the
+  // fragment so it never reaches a server log, and it is cleared from the
+  // address bar at once.
+  (function openResetLink() {
+    const m = location.hash.match(/^#reset=([A-Za-z0-9_-]{32,})$/);
+    if (!m) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    document.getElementById("resetCode").value = m[1];
+    ["authLogin", "authRegister", "authForgot"].forEach(id => {
+      const el = document.getElementById(id); if (el) el.style.display = "none";
+    });
+    document.getElementById("authReset").style.display = "block";
+    document.getElementById("resetInfo").textContent = "Enter a new password for your TRACE account.";
+    setTimeout(() => document.getElementById("resetNewPass").focus(), 50);
+  })();
   document.getElementById("resetNewPass").addEventListener("keydown", (e) => { if (e.key === "Enter") submitReset(); });
 }
 
@@ -9202,123 +9213,6 @@ function generateSummaryReport(){
   win.document.close();
 }
 
-// ── FORGOT PASSWORD MANUAL WIRE ──
-document.addEventListener("DOMContentLoaded", () => {
-  const showForgotBtn = document.getElementById("showForgotBtn");
-  const forgotBtn = document.getElementById("forgotBtn");
-  const resetBtn = document.getElementById("resetBtn");
-  const backToLoginFromForgot = document.getElementById("backToLoginFromForgot");
-  const backToForgot = document.getElementById("backToForgot");
-
-  function hideAll() {
-    document.getElementById("authLogin").style.display = "none";
-    document.getElementById("authRegister").style.display = "none";
-    document.getElementById("authVerify").style.display = "none";
-    document.getElementById("authForgot").style.display = "none";
-    document.getElementById("authReset").style.display = "none";
-  }
-
-  if (showForgotBtn) {
-    showForgotBtn.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      hideAll();
-      document.getElementById("authForgot").style.display = "block";
-      document.getElementById("forgotEmail").value = document.getElementById("loginEmail")?.value || "";
-      document.getElementById("forgotMsg").textContent = "";
-    });
-  }
-
-  if (backToLoginFromForgot) {
-    backToLoginFromForgot.addEventListener("click", (e) => {
-      e.preventDefault();
-      hideAll();
-      document.getElementById("authLogin").style.display = "block";
-    });
-  }
-
-  if (backToForgot) {
-    backToForgot.addEventListener("click", (e) => {
-      e.preventDefault();
-      hideAll();
-      document.getElementById("authForgot").style.display = "block";
-    });
-  }
-
-  if (forgotBtn) {
-    forgotBtn.addEventListener("click", async (e) => {
-      e.preventDefault();
-      const email = document.getElementById("forgotEmail").value.trim();
-      const msg = document.getElementById("forgotMsg");
-      msg.textContent = "";
-      if (!email || !email.includes("@")) { msg.textContent = "Enter a valid email."; return; }
-
-      forgotBtn.disabled = true;
-      forgotBtn.textContent = "Sending code...";
-      try {
-        await fetch(API_BASE + "/auth/forgot", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email })
-        });
-        hideAll();
-        document.getElementById("authReset").style.display = "block";
-        document.getElementById("resetInfo").textContent = "If " + email + " has an account, a code was sent";
-        document.getElementById("resetCode").value = "";
-        document.getElementById("resetNewPass").value = "";
-        document.getElementById("resetMsg").textContent = "";
-        document.getElementById("resetCode").dataset.email = email;
-        setTimeout(() => document.getElementById("resetCode").focus(), 50);
-      } catch (err) {
-        msg.textContent = err.message || "Failed to send code";
-      } finally {
-        forgotBtn.disabled = false;
-        forgotBtn.textContent = "Send Reset Code";
-      }
-    });
-  }
-
-  if (resetBtn) {
-    resetBtn.addEventListener("click", async (e) => {
-      e.preventDefault();
-      const code = document.getElementById("resetCode").value.trim();
-      const email = document.getElementById("resetCode").dataset.email || "";
-      const newPass = document.getElementById("resetNewPass").value;
-      const msg = document.getElementById("resetMsg");
-      msg.textContent = "";
-
-      if (code.length !== 6) { msg.textContent = "Enter the full 6-digit code."; return; }
-      if (newPass.length < 6) { msg.textContent = "Password must be at least 6 characters."; return; }
- 
-      resetBtn.disabled = true;
-      resetBtn.textContent = "Resetting...";
-      try {
-        const res = await fetch(API_BASE + "/auth/reset-password", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, code, password: newPass })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.ok === false) throw new Error(data.error || "Reset failed");
-
-        hideAll();
-        document.getElementById("authLogin").style.display = "block";
-        document.getElementById("loginEmail").value = email;
-        document.getElementById("loginPass").value = "";
-        const loginMsg = document.getElementById("loginMsg");
-        loginMsg.style.color = "#8aff8a";
-        loginMsg.textContent = "Password reset — log in with your new password!";
-        document.getElementById("forgotLink").style.display = "none";
-        setTimeout(() => document.getElementById("loginPass").focus(), 50);
-      } catch (err) {
-        msg.textContent = err.message || "Reset failed";
-      } finally {
-        resetBtn.disabled = false;
-        resetBtn.textContent = "Reset Password";
-      }
-    });
-  }
-});
 
 </script>
 
